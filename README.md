@@ -1,50 +1,166 @@
+# ⚡ OCA REST Framework — FastAPI pour Odoo + JWT Bearer Auth
 
-[![Runboat](https://img.shields.io/badge/runboat-Try%20me-875A7B.png)](https://runboat.odoo-community.org/builds?repo=OCA/rest-framework&target_branch=18.0)
-[![Pre-commit Status](https://github.com/OCA/rest-framework/actions/workflows/pre-commit.yml/badge.svg?branch=18.0)](https://github.com/OCA/rest-framework/actions/workflows/pre-commit.yml?query=branch%3A18.0)
-[![Build Status](https://github.com/OCA/rest-framework/actions/workflows/test.yml/badge.svg?branch=18.0)](https://github.com/OCA/rest-framework/actions/workflows/test.yml?query=branch%3A18.0)
-[![codecov](https://codecov.io/gh/OCA/rest-framework/branch/18.0/graph/badge.svg)](https://codecov.io/gh/OCA/rest-framework)
-[![Translation Status](https://translation.odoo-community.org/widgets/rest-framework-18-0/-/svg-badge.svg)](https://translation.odoo-community.org/engage/rest-framework-18-0/?utm_source=widget)
+Odoo a un framework REST natif — mais il est verbeux, peu typé, et pas vraiment adapté
+aux intégrations modernes. Ce projet intègre **FastAPI** dans Odoo via le framework OCA,
+avec authentification JWT Bearer et documentation auto-générée.
 
-<!-- /!\ do not modify above this line -->
+Résultat : vous écrivez des endpoints Odoo comme vous écririez une API FastAPI normale —
+avec des types Python, Pydantic, et Swagger UI intégré.
 
-# rest-framework
+---
 
-rest-framework
+## Ce que ce module change
 
-<!-- /!\ do not modify below this line -->
+```
+  AVANT (Odoo RPC classique)          APRÈS (OCA FastAPI)
+  ─────────────────────────           ───────────────────
+                                       
+  Client                              Client
+    │                                   │
+    │  POST /web/dataset/call_kw       │  GET /api/partners/
+    │  { model, method, args,          │  Authorization: Bearer eyJ...
+    │    kwargs, context }             │
+    │  (verbeux, non-standard)         │  (REST standard, typé)
+    │                                  │
+    ▼                                  ▼
+  Odoo RPC Handler                  FastAPI Router (dans Odoo)
+    │                                   │
+    │  pas de types                    │  Pydantic validation
+    │  pas de docs auto                │  Swagger UI auto-généré
+    │  auth par session cookie         │  JWT Bearer stateless
+    │                                  │
+    ▼                                  ▼
+  ORM Odoo                          ORM Odoo
+```
 
-<!-- prettier-ignore-start -->
+---
 
-[//]: # (addons)
+## Architecture du module
 
-Available addons
-----------------
-addon | version | maintainers | summary
---- | --- | --- | ---
-[base_rest](base_rest/) | 18.0.1.1.2 |  | Develop your own high level REST APIs for Odoo thanks to this addon.
-[base_rest_auth_api_key](base_rest_auth_api_key/) | 18.0.1.1.1 | <a href='https://github.com/lmignon'><img src='https://github.com/lmignon.png' width='32' height='32' style='border-radius:50%;' alt='lmignon'/></a> | Base Rest: Add support for the auth_api_key security policy into the openapi documentation
-[base_rest_pydantic](base_rest_pydantic/) | 18.0.1.0.2 |  | Pydantic binding for base_rest
-[extendable](extendable/) | 18.0.1.0.2 | <a href='https://github.com/lmignon'><img src='https://github.com/lmignon.png' width='32' height='32' style='border-radius:50%;' alt='lmignon'/></a> | Extendable classes registry loader for Odoo
-[extendable_fastapi](extendable_fastapi/) | 18.0.1.0.0 | <a href='https://github.com/lmignon'><img src='https://github.com/lmignon.png' width='32' height='32' style='border-radius:50%;' alt='lmignon'/></a> | Allows the use of extendable into fastapi apps
-[fastapi](fastapi/) | 18.0.1.3.2 | <a href='https://github.com/lmignon'><img src='https://github.com/lmignon.png' width='32' height='32' style='border-radius:50%;' alt='lmignon'/></a> | Odoo FastAPI endpoint
-[fastapi_auth_api_key](fastapi_auth_api_key/) | 18.0.1.0.0 | <a href='https://github.com/mmequignon'><img src='https://github.com/mmequignon.png' width='32' height='32' style='border-radius:50%;' alt='mmequignon'/></a> | Fastapi Auth API Key
-[fastapi_auth_jwt](fastapi_auth_jwt/) | 18.0.1.0.0 | <a href='https://github.com/sbidoul'><img src='https://github.com/sbidoul.png' width='32' height='32' style='border-radius:50%;' alt='sbidoul'/></a> | JWT bearer token authentication for FastAPI.
-[pydantic](pydantic/) | 18.0.1.1.0 | <a href='https://github.com/lmignon'><img src='https://github.com/lmignon.png' width='32' height='32' style='border-radius:50%;' alt='lmignon'/></a> | Utility addon to ease mapping between Pydantic and Odoo models
-[rest_log](rest_log/) | 18.0.1.0.1 | <a href='https://github.com/simahawk'><img src='https://github.com/simahawk.png' width='32' height='32' style='border-radius:50%;' alt='simahawk'/></a> | Track REST API calls into DB
+```
+  Request: GET /api/partners/
+  Authorization: Bearer eyJhbGciOiJIUzI1NiJ9...
+         │
+         ▼
+  ┌─────────────────────────────────────────────────┐
+  │              FastAPI Auth JWT Layer              │
+  │                                                 │
+  │  1. Extraire le token du header Authorization  │
+  │  2. Valider la signature JWT (secret / JWKS)   │
+  │  3. Vérifier expiration + claims               │
+  │  4. Résoudre l'utilisateur Odoo correspondant  │
+  │                                                 │
+  │  Token invalide → 401 Unauthorized              │
+  │  Token valide   → env['res.partner'] avec       │
+  │                   les droits de l'utilisateur   │
+  └───────────────────────┬─────────────────────────┘
+                          │
+  ┌───────────────────────▼─────────────────────────┐
+  │              FastAPI Router Odoo                 │
+  │                                                 │
+  │  @router.get("/partners/")                      │
+  │  def list_partners(                             │
+  │      env: Annotated[Environment, Depends(...)], │
+  │      limit: int = 50                            │
+  │  ) -> list[PartnerSchema]:                      │
+  │      return env['res.partner'].search([])       │
+  └───────────────────────┬─────────────────────────┘
+                          │
+                          ▼
+                    JSON Response
+              + Swagger UI sur /docs
+```
 
-[//]: # (end addons)
+---
 
-<!-- prettier-ignore-end -->
+## Modules inclus dans le framework OCA
 
-## Licenses
+| Module | Description |
+|---|---|
+| `fastapi` | Intégration FastAPI dans Odoo, routing, dépendances |
+| `fastapi_auth_jwt` | Auth JWT Bearer — `Authorization: Bearer eyJ...` |
+| `fastapi_auth_jwt_demo` | Exemples et tests pour fastapi_auth_jwt |
 
-This repository is licensed under [AGPL-3.0](LICENSE).
+---
 
-However, each module can have a totally different license, as long as they adhere to Odoo Community Association (OCA)
-policy. Consult each module's `__manifest__.py` file, which contains a `license` key
-that explains its license.
+## Exemple concret : un endpoint Odoo en FastAPI
 
-----
-OCA, or the [Odoo Community Association](http://odoo-community.org/), is a nonprofit
-organization whose mission is to support the collaborative development of Odoo features
-and promote its widespread use.
+```python
+from fastapi import APIRouter, Depends
+from odoo.addons.fastapi.dependencies import authenticated_partner_env
+from pydantic import BaseModel
+
+router = APIRouter(prefix="/partners", tags=["Partners"])
+
+class PartnerOut(BaseModel):
+    id: int
+    name: str
+    email: str | None
+
+@router.get("/", response_model=list[PartnerOut])
+def list_partners(
+    env = Depends(authenticated_partner_env),
+    limit: int = 50,
+    offset: int = 0,
+):
+    """Liste les partenaires Odoo accessibles par l'utilisateur authentifié."""
+    partners = env['res.partner'].search([], limit=limit, offset=offset)
+    return [{'id': p.id, 'name': p.name, 'email': p.email} for p in partners]
+```
+
+**Ce que vous obtenez automatiquement :**
+- Swagger UI sur `/api/docs`
+- Validation des paramètres `limit` et `offset` par Pydantic
+- 401 automatique si le JWT est absent ou invalide
+- Filtrage des données selon les droits de l'utilisateur Odoo
+
+---
+
+## Configuration JWT
+
+```python
+# Dans la configuration Odoo (res.config.settings ou ir.config_parameter)
+
+# Option 1 : Secret symétrique (HMAC)
+auth_jwt_validator.secret_key = "your-secret-key"
+auth_jwt_validator.algorithm = "HS256"
+
+# Option 2 : Clé publique asymétrique (RS256 — recommandé en prod)
+auth_jwt_validator.public_key_pem = "-----BEGIN PUBLIC KEY-----\n..."
+auth_jwt_validator.algorithm = "RS256"
+
+# Option 3 : JWKS (ex: Azure AD, Auth0, Keycloak)
+auth_jwt_validator.jwks_uri = "https://login.microsoftonline.com/.../jwks"
+```
+
+---
+
+## Installation
+
+```bash
+# Cloner dans le dossier addons Odoo
+git clone https://github.com/elouafi-abderrahmane-2002/rest-framework-odoo.git addons/rest_framework
+
+# Installer les dépendances Python
+pip install fastapi pydantic python-jose
+
+# Activer les modules dans Odoo
+# Apps → Update → Installer "fastapi" puis "fastapi_auth_jwt"
+```
+
+---
+
+## Ce qui m'a le plus intéressé
+
+Le système de dépendances FastAPI (`Depends()`) est élégant pour résoudre les problèmes
+d'auth dans Odoo. Plutôt que de vérifier le token dans chaque endpoint, vous déclarez
+simplement `env = Depends(authenticated_partner_env)` et le framework fait tout :
+extraction du token, validation, résolution de l'utilisateur Odoo, et liaison à
+l'environnement ORM avec les bons droits.
+
+C'est exactement le genre d'abstraction qui rend le code lisible et testable.
+
+---
+
+*Projet réalisé dans le cadre de ma formation ingénieur — ENSET Mohammedia*
+*Par **Abderrahmane Elouafi** · [LinkedIn](https://www.linkedin.com/in/abderrahmane-elouafi-43226736b/) · [Portfolio](https://my-first-porfolio-six.vercel.app/)*
